@@ -1,6 +1,6 @@
 // Garde l'appli entière sur l'appareil pour qu'elle s'ouvre sans internet.
 // Change VERSION à chaque modification d'un fichier de l'appli.
-const VERSION = 'baladeur-2';
+const VERSION = 'baladeur-3';
 const FICHIERS = [
   './', 'style.css', 'manifest.webmanifest',
   'js/app.js', 'js/audio.js', 'js/catalogue.js', 'js/db.js', 'js/icones.js', 'js/lrc.js', 'js/paroles.js', 'js/tags.js',

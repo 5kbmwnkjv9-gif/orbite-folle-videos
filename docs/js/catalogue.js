@@ -118,6 +118,21 @@ export async function trouverYouTube(t, cle) {
 }
 export const extraitDeezer = async id => (await deezer('/track/' + id)).preview;
 
+// Paroles synchronisées : LRCLIB, base ouverte remplie par ses utilisateurs. On n'envoie que le titre et l'artiste.
+export async function trouverParoles({ title, artist, dur }) {
+  const net = title.replace(/\s*[([][^)\]]*[)\]]/g, '').replace(/\s+-\s.*$/, '').trim() || title;
+  const nu = net.replace(/^\S{1,2}\.\s+/, ''), qui = artist.split(/,|&|\bfeat\b|\bft\b/i)[0].trim();
+  for (const [track_name, artist_name] of new Map([[title, artist], [net, qui], [nu, qui]])) {
+    const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams({ track_name, artist_name }));
+    if (!r.ok) throw new Error('paroles');
+    const a = norm(qui), b = norm(nu), choix = (await r.json())
+      .filter(x => x.syncedLyrics && ` ${norm(x.trackName)} `.includes(` ${b} `) && (norm(x.artistName).includes(a) || a.includes(norm(x.artistName))))
+      .map(x => ({ lrc: x.syncedLyrics, ecart: dur ? Math.abs(x.duration - dur) : 0 })).sort((x, y) => x.ecart - y.ecart)[0];
+    if (choix && choix.ecart <= 12) return choix;      // au-delà, c'est une autre version : les paroles seraient décalées
+  }
+  return null;
+}
+
 // Un lien collé : YouTube, TikTok ou fichier audio direct.
 export async function analyserLien(txt) {
   let u;

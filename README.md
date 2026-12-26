@@ -11,7 +11,7 @@ Appli web sans serveur ni étape de construction : tout est dans `docs/`, en HTM
 - **Chansons en entier** : avec une clé « YouTube Data API v3 » gratuite, saisie dans Réglages et gardée sur l'appareil, l'appli trouve la vidéo de chaque chanson et la lit dans le lecteur YouTube. Environ 100 nouvelles chansons par jour. Ne jamais mettre de clé dans ce dépôt, il est public.
 - **Playlists** : import par lien Deezer, ou YouTube avec la clé.
 - **Son** : basses, médiums, aigus et vitesse, par musique ou pour toutes.
-- **Paroles** : fichier `.lrc` par musique, 11 polices, 10 effets, 4 forces. Le rythme est réglé en haut de `docs/js/paroles.js`.
+- **Paroles** : cherchées toutes seules sur LRCLIB (titre et artiste envoyés), ou fichier `.lrc` importé par musique, 11 polices, 10 effets, 4 forces. Le rythme est réglé en haut de `docs/js/paroles.js`.
 - **Données** : tout reste sur l'appareil. « Exporter » crée un fichier `.baladeur` à importer sur un autre appareil.
 
 Pour l'essayer sur un PC : `python3 -m http.server -d docs 8000`, puis ouvrir `http://localhost:8000`.

@@ -4,7 +4,7 @@ import { lireTags } from './tags.js';
 import { lireLRC, texteDe } from './lrc.js';
 import { Moteur, PLAT, iOS } from './audio.js';
 import { Scene, POLICES, EFFETS, FORCES, calme } from './paroles.js';
-import { chercherAudius, chercherDeezer, topDeezer, extraitDeezer, fluxAudius, fichierAudius, analyserLien, lirePlaylist, trouverYouTube, verifierCle, norm, PAR_PAGE } from './catalogue.js';
+import { chercherAudius, chercherDeezer, topDeezer, extraitDeezer, fluxAudius, fichierAudius, analyserLien, lirePlaylist, trouverYouTube, trouverParoles, verifierCle, norm, PAR_PAGE } from './catalogue.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -173,8 +173,25 @@ moteur.addEventListener('etat', etat);
 moteur.addEventListener('duree', () => {
   const t = cours();
   if (t && t.kind !== 'extrait' && moteur.dur && Math.abs((t.dur || 0) - moteur.dur) > 1) { t.dur = moteur.dur; garder(t); }
-  $('t-total').textContent = mmss(moteur.dur); session();
+  $('t-total').textContent = mmss(moteur.dur); session(); chercherParoles(t);
 });
+const essayees = new Set(), enRecherche = new Set();
+async function chercherParoles(t, force) {
+  if (!t || t.lrc || t.kind === 'extrait' || !t.artist || essai || !navigator.onLine || enRecherche.has(t.id) || (!force && (t.sansParoles || essayees.has(t.id)))) return;
+  essayees.add(t.id); enRecherche.add(t.id);
+  const montrer = () => cours() === t && ['lecture', 'style'].includes(S.volet) && rendreDeck();
+  montrer();
+  let r;
+  try { r = await trouverParoles({ title: t.title, artist: t.artist, dur: cours() === t ? moteur.dur : t.dur }); } catch { essayees.delete(t.id); }
+  enRecherche.delete(t.id);
+  if (r && !t.lrc) {
+    t.lrc = r.lrc; t.decal = 0; t.sansParoles = false; garder(t);
+    if (r.ecart > 4 && cours() === t) annoncer('Paroles trouvées pour une version un peu différente. Si elles sont décalées, règle « Synchro » dans l’onglet Paroles.');
+  } else if (force && !t.lrc) annoncer('Pas de paroles synchronisées pour cette chanson.');
+  montrer();
+}
+const sansParoles = t => enRecherche.has(t.id) ? '<p class="doux">Recherche des paroles…</p>'
+  : `<p class="doux">${essayees.has(t.id) ? 'Pas de paroles trouvées pour cette chanson' : 'Pas encore de paroles'}</p><div class="rangee"><button class="b" data-act="importer-lrc" data-id="${esc(t.id)}">Importer un .lrc</button>${t.artist && !essai ? `<button class="b" data-act="chercher-lrc" data-id="${esc(t.id)}">Chercher</button>` : ''}</div>`;
 function etat() {
   const j = moteur.joue;
   for (const b of document.querySelectorAll('[data-act=lecture]')) { b.innerHTML = j ? ic.pause : ic.lecture; b.setAttribute('aria-label', j ? 'Pause' : 'Lecture'); }
@@ -253,6 +270,7 @@ ${S.listes.length ? `<div class="listes">${S.listes.map(x => { const l = x.ids.m
 <tr><th>Fichier MP3, MP4</th><td>Oui</td><td>Oui</td><td>Oui</td></tr><tr><th>Audius</th><td>Non</td><td>Oui</td><td>Oui</td></tr><tr><th>Lien YouTube</th><td>Non</td><td>Non</td><td>Oui</td></tr><tr><th>Lien TikTok</th><td>Non</td><td>Non</td><td>Non</td></tr></table>
 <p class="doux">YouTube et TikTok gardent leur son dans leur propre lecteur. Pour tout débloquer sur une musique, ajoute son fichier.</p></section>
 <section class="reg"><h2>Réglages communs</h2><p class="doux">Pour toutes les musiques qui n’ont pas leur propre réglage.</p><div class="rangee"><button class="b" data-act="son-tous">Son et vitesse</button><button class="b" data-act="style-tous">Style des paroles</button></div></section>
+<section class="reg"><h2>Paroles</h2><p class="doux">L’appli les cherche toute seule sur LRCLIB, une base ouverte remplie par ses utilisateurs, avec le titre et l’artiste. Sur une musique ajoutée, elles restent ensuite sur l’appareil. Tu peux aussi importer ton propre fichier .lrc.</p></section>
 <section class="reg"><h2>Passer du PC au téléphone</h2><p class="doux">Chaque appareil garde sa propre musique. Exporte tout dans un fichier, envoie-le sur l’autre appareil, puis importe-le.</p><div class="rangee"><button class="b" data-act="exporter">Exporter</button><button class="b" data-act="importer">Importer</button></div></section>
 <section class="reg"><h2>Place utilisée</h2><p class="doux" id="place">Calcul en cours</p></section>`,
 };
@@ -345,7 +363,7 @@ function rendreDeck(haut) {
   else if (t.lrc) {
     d.innerHTML = `<div class="boite-paroles"><div id="scene"></div><button class="rond" data-act="plein" aria-label="Paroles en grand">${ic.grand}</button></div>`;
     scene = new Scene($('scene')); scene.regler(lireLRC(t.lrc), styleDe(t));
-  } else d.innerHTML = S.pistes.has(t.id) ? `<div class="sans"><p class="doux">Pas encore de paroles</p><button class="b" data-act="importer-lrc" data-id="${esc(t.id)}">Importer un fichier .lrc</button></div>` : '';
+  } else d.innerHTML = `<div class="sans">${sansParoles(t)}</div>`;
   d.scrollTop = haut ? 0 : y;
 }
 function ouvrirPlein() {
@@ -397,8 +415,8 @@ const police = k => { const p = POLICES[k]; return `font:${p.i ? 'italic ' : ''}
 function panneauStyle(t) {
   const s = styleDe(t), p = t ? 'une' : 'tous';
   const tuile = (type, v, nom, dedans) => `<button data-act="style" data-type="${type}" data-v="${v}" aria-pressed="${s[type] == v}">${dedans}<span>${nom}</span></button>`;
-  return `<div class="pan" data-pan="style" data-portee="${p}"><div class="apercu"><div data-scene="grand"></div></div>
-${t && !t.lrc && S.pistes.has(t.id) ? `<div class="alerte"><p>Cette musique n’a pas encore de paroles.</p><button class="b p" data-act="importer-lrc" data-id="${esc(t.id)}">Importer un fichier .lrc</button></div>` : ''}
+  return `<div class="pan" data-pan="style" data-portee="${p}"><div class="apercu"><div data-scene="grand"></div><p class="doux">${t?.lrc ? 'Tes paroles, en direct' : 'Exemple de style, pas les vraies paroles'}</p></div>
+${t && !t.lrc && t.kind !== 'extrait' ? `<div class="alerte">${sansParoles(t)}</div>` : ''}
 ${calme.matches ? `<label class="coche"><input type="checkbox" id="${p}-animer" data-animer${s.animer ? ' checked' : ''}>Ton appareil demande moins d’animations. Animer les paroles quand même</label>` : ''}
 <h3>Force d’apparition</h3><div class="tuiles f">${FORCES.map(([v, n]) => tuile('force', v, n, `<span data-scene="force" data-k="${v}"></span>`)).join('')}</div>
 <h3>Effet</h3><div class="tuiles">${Object.entries(EFFETS).map(([k, e]) => tuile('effet', k, e.nom, `<span data-scene="effet" data-k="${k}"></span>`)).join('')}</div>
@@ -415,8 +433,9 @@ function animerStyle(racine) {
   racine.querySelectorAll('[data-scene]').forEach((el, i) => {
     const type = el.dataset.scene, grand = type === 'grand';
     const sc = new Scene(el, { haut: grand ? 2 : 1 });
-    sc.regler(grand ? EXEMPLE : lireLRC(type === 'force' ? '[00:00.3]Écoute ça' : '[00:00.3]Allez viens'), grand ? s : { ...s, taille: 20, [type]: type === 'force' ? +el.dataset.k : el.dataset.k });
-    apercus.push({ el, scene: sc, duree: grand ? 6.4 : 2.6, dec: grand ? performance.now() : performance.now() - i * 90 });
+    const direct = grand && pan.dataset.portee === 'une' && cours()?.lrc;
+    sc.regler(direct ? lireLRC(direct) : grand ? EXEMPLE : lireLRC(type === 'force' ? '[00:00.3]Écoute ça' : '[00:00.3]Allez viens'), grand ? s : { ...s, taille: 20, [type]: type === 'force' ? +el.dataset.k : el.dataset.k });
+    apercus.push({ el, scene: sc, direct: !!direct, duree: grand ? 6.4 : 2.6, dec: grand ? performance.now() : performance.now() - i * 90 });
   });
 }
 function changerStyle(portee, c) {
@@ -449,7 +468,7 @@ function tic(n) {
   const t = cours(), h = S.attente || !moteur.type ? S.pos : moteur.temps, dur = moteur.dur || t?.dur || 0;
   const l = h + (t?.decal || 0), v = moteur.vitesse;
   scene?.dessiner(l, v); scenePlein?.dessiner(l, v);
-  for (const a of apercus) a.scene.dessiner(((n - a.dec) / 1000) % a.duree, 1);
+  for (const a of apercus) if (a.direct) a.scene.dessiner(l, v); else a.scene.dessiner(((n - a.dec) / 1000) % a.duree, 1);
   if (moteur.joue && S.volet === 'lecture') tourner(dur ? h / dur : 0, dt);
   placerVideo();
   if (n - dernier < 200) return;
@@ -554,7 +573,7 @@ function menu(t) {
 ${L ? a('monter', 'Monter dans la playlist') + a('descendre', 'Descendre dans la playlist') + a('oter-liste', 'Retirer de la playlist') : ''}
 ${a('source', t.kind === 'file' ? 'Changer le son' : 'Ajouter le fichier ou un autre lien')}${t.telechargeable && t.kind === 'audius' ? a('garder-hl', 'Garder hors ligne') : ''}
 ${t.kind === 'youtube' && t.alt?.length ? a('autre', 'Essayer une autre vidéo YouTube') : ''}
-${a('importer-lrc', t.lrc ? 'Changer les paroles .lrc' : 'Importer les paroles .lrc')}${a('infos', 'Modifier le titre et l’artiste')}${a('pochette', 'Changer la pochette')}${a('supprimer', 'Supprimer', 'danger')}</div>`);
+${t.lrc || t.kind === 'extrait' || !t.artist ? '' : a('chercher-lrc', 'Chercher les paroles')}${a('importer-lrc', t.lrc ? 'Changer les paroles .lrc' : 'Importer les paroles .lrc')}${a('infos', 'Modifier le titre et l’artiste')}${a('pochette', 'Changer la pochette')}${a('supprimer', 'Supprimer', 'danger')}</div>`);
 }
 
 /* ---------- fichiers ---------- */
@@ -570,7 +589,7 @@ $('fichiers').onchange = e => {
 async function poserLRC(t, f, muet) {
   const txt = await texteDe(f);
   if (!lireLRC(txt).some(l => l.mots.length)) { annoncer(`« ${f.name} » n’a pas de repères de temps comme [00:12.50]. Il faut un vrai fichier .lrc.`); return false; }
-  t.lrc = txt; t.decal = 0; await db.ecrire('tracks', t);
+  t.lrc = txt; t.decal = 0; t.sansParoles = false; t.added ||= Date.now(); await ranger(t);
   if (cours() === t) rendreDeck();
   if (!muet) annoncer(`Paroles ajoutées à « ${t.title} ».`);
   return true;
@@ -682,7 +701,8 @@ const A = {
   pochette: (b, id) => { fermer(); choisir('pochette', id); },
   supprimer: (b, id) => { fermer(); supprimer(piste(id)).catch(panne); },
   'importer-lrc': (b, id) => { fermer(); choisir('lrc', id); },
-  'oter-lrc': () => { const t = cours(), v = t.lrc; t.lrc = null; garder(t); rendreDeck(); annoncer('Paroles retirées.', 'Annuler', () => { t.lrc = v; garder(t); if (cours() === t) rendreDeck(); }); },
+  'chercher-lrc': (b, id) => { fermer(); if (!navigator.onLine) return annoncer('Il faut internet pour chercher les paroles.'); chercherParoles(piste(id), true); },
+  'oter-lrc': () => { const t = cours(), v = t.lrc; t.lrc = null; t.sansParoles = true; garder(t); rendreDeck(); annoncer('Paroles retirées.', 'Annuler', () => { t.lrc = v; t.sansParoles = false; garder(t); if (cours() === t) rendreDeck(); }); },
   decal: b => { const t = cours(); t.decal = Math.round(((t.decal || 0) + +b.dataset.v) * 10) / 10; garder(t); $('deck').querySelector('[data-o=decal]').textContent = signe(t.decal) + ' s'; },
   'fichier-pour': (b, id) => choisir('musique', id), lien: (b, id) => dialogLien(piste(id), b.dataset.v),
   'garder-hl': async (b, id) => {
@@ -747,4 +767,7 @@ try {
 moteur.volume = S.volume;
 rendreNav(); rendreVue(true); rendreCours();
 requestAnimationFrame(tic);
-if (!essai && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!essai && 'serviceWorker' in navigator) {
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => annoncer('Une nouvelle version est prête.', 'Mettre à jour', () => { garderTout(); setTimeout(() => location.reload(), 450); }));
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
