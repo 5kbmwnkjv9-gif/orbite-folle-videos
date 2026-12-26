@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Baladeur</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Lecteur de musique qui marche hors ligne : tes fichiers, tes liens, tes réglages de son et des paroles animées.">
+<meta name="theme-color" content="#fff1f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1f0711" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Baladeur">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icone-180.png">
+<link rel="preload" href="fonts/familjen-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav id="nav" aria-label="Menu"></nav>
+<main id="vue" tabindex="-1"></main>
+
+<div id="mini" hidden></div>
+
+<section id="appareil" aria-label="Lecteur">
+  <header class="haut">
+    <button class="rond" data-act="fermer-appareil" id="btn-fermer" aria-label="Fermer le lecteur"></button>
+    <p id="source"></p>
+    <button class="rond" data-act="menu-cours" id="btn-menu" aria-label="Options de cette musique"></button>
+  </header>
+  <div class="platine" id="platine"></div>
+  <div class="deck" id="deck"></div>
+  <div class="commandes">
+    <div class="titres"><div><h2 id="titre"></h2><p id="artiste"></p></div><button class="rond" data-act="coeur-cours" id="btn-coeur" aria-label="Favori"></button></div>
+    <div class="avance"><input type="range" id="avance" min="0" max="1000" value="0" aria-label="Position dans la musique"><span id="t-ecoule">0:00</span><span id="t-total">0:00</span></div>
+    <div class="transport">
+      <button class="rond" data-act="alea" id="btn-alea" aria-label="Lecture aléatoire"></button>
+      <button class="rond" data-act="precedent" id="btn-prec" aria-label="Précédent"></button>
+      <button class="jouer" data-act="lecture" id="btn-lecture" aria-label="Lecture"></button>
+      <button class="rond" data-act="suivant" id="btn-suiv" aria-label="Suivant"></button>
+      <button class="rond" data-act="repeter" id="btn-rep" aria-label="Répéter"></button>
+    </div>
+    <div class="volets" role="tablist" id="volets"></div>
+  </div>
+</section>
+
+<section id="plein" hidden aria-label="Paroles en grand">
+  <button class="rond" data-act="fermer-plein" id="btn-fermer-plein" aria-label="Fermer les paroles"></button>
+  <div id="scene-plein"></div>
+  <div class="pied"><p id="plein-titre"></p><button class="jouer" data-act="lecture" id="btn-lecture-plein" aria-label="Lecture"></button></div>
+</section>
+
+<div id="video" hidden></div>
+<dialog id="feuille" aria-label="Options"></dialog>
+<div id="annonce" role="status" popover="manual"></div>
+<div id="depot" hidden><p>Dépose tes musiques et tes .lrc ici</p></div>
+<input type="file" id="fichiers" multiple hidden>
+<noscript>Baladeur a besoin de JavaScript pour lire la musique.</noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

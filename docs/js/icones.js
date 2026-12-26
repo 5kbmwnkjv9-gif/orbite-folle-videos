@@ -1,0 +1,26 @@
+const t = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const p = d => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${d}</svg>`;
+export const ic = {
+  musique: t('<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><circle cx="8" cy="11.5" r="2"/><circle cx="16" cy="11.5" r="2"/><path d="M10 11.5h4M7 19l1.2-3h7.6L17 19"/>'),
+  listes: t('<path d="M4 6h16M4 12h10M4 18h7"/><path d="M17 12.5v7l4.5-3.5z" fill="currentColor"/>'),
+  chercher: t('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/>'),
+  reglages: t('<path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/>'),
+  plus: t('<path d="M12 5v14M5 12h14"/>'),
+  lecture: p('<path d="M7 4.2v15.6c0 .9 1 1.5 1.8 1l12-7.8c.7-.5.7-1.5 0-2L8.800 3.200C8 2.700 7 3.300 7 4.200z"/>'),
+  pause: p('<rect x="5.5" y="4" width="4.6" height="16" rx="1.4"/><rect x="13.900" y="4" width="4.600" height="16" rx="1.400"/>'),
+  precedent: p('<path d="M18.500 5.200v13.600c0 .8-.9 1.300-1.600.8L7 12.800V19a1 1 0 0 1-2 0V5a1 1 0 0 1 2 0v6.200l9.900-6.800c.7-.5 1.600 0 1.600.8z"/>'),
+  suivant: p('<path d="M5.500 5.200v13.600c0 .8.9 1.300 1.600.8l9.900-6.800V19a1 1 0 0 0 2 0V5a1 1 0 0 0-2 0v6.200L7.100 4.400c-.7-.5-1.600 0-1.600.8z"/>'),
+  alea: t('<path d="M3 7h3.500c5 0 5.500 10 10.500 10H21M3 17h3.500c1.700 0 2.900-1.200 3.800-2.800M13.600 9.400C14.400 8 15.500 7 17 7h4M18.500 4.500 21 7l-2.500 2.500M18.500 14.500 21 17l-2.500 2.500"/>'),
+  repeter: t('<path d="M4 11V9.500A3.500 3.500 0 0 1 7.500 6H19M16.500 3.500 19 6l-2.500 2.500M20 13v1.500a3.500 3.500 0 0 1-3.500 3.500H5M7.500 20.500 5 18l2.500-2.500"/>'),
+  repeter1: t('<path d="M4 11V9.500A3.500 3.500 0 0 1 7.500 6H19M16.500 3.500 19 6l-2.500 2.500M20 13v1.500a3.500 3.500 0 0 1-3.500 3.500H5M7.500 20.500 5 18l2.500-2.500M11 10.600l1.300-.8v4.600"/>'),
+  coeur: t('<path d="M12 20S3.500 15 3.500 9.200A4.600 4.600 0 0 1 12 6.700a4.600 4.600 0 0 1 8.500 2.500C20.500 15 12 20 12 20z"/>'),
+  coeurP: p('<path d="M12 21S2.500 15.400 2.500 9.200A5.600 5.600 0 0 1 12 5.200a5.600 5.600 0 0 1 9.500 4C21.500 15.400 12 21 12 21z"/>'),
+  points: p('<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>'),
+  bas: t('<path d="m5 9 7 7 7-7"/>'),
+  retour: t('<path d="m15 5-7 7 7 7"/>'),
+  croix: t('<path d="M6 6l12 12M18 6 6 18"/>'),
+  fichier: t('<path d="M6 3h8l5 5v13H6zM14 3v5h5"/><path d="M10 17v-5l4-1v5"/><circle cx="8.800" cy="17" r="1.200"/><circle cx="12.800" cy="16" r="1.200"/>'),
+  lien: t('<path d="M10 14a4 4 0 0 0 5.700 0l3.600-3.600a4 4 0 0 0-5.700-5.700L12.500 5.800M14 10a4 4 0 0 0-5.700 0l-3.600 3.600a4 4 0 0 0 5.700 5.700l1.100-1.100"/>'),
+  grand: t('<path d="M14 4h6v6M10 20H4v-6M20 4l-6.500 6.500M4 20l6.500-6.500"/>'),
+  paroles: t('<path d="M4 6h16M7 11h10M4 16h9"/>'),
+};
