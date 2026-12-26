@@ -37,12 +37,84 @@ function deezer(chemin) {
     document.body.append(f);
   });
 }
-export async function chercherDeezer(q) {
-  const { data } = await deezer(`/search?limit=20&q=${encodeURIComponent(q)}`);
-  return data.map(t => ({
-    id: 'deezer-' + t.id, kind: 'extrait', ref: String(t.id), title: t.title, artist: t.artist?.name || '',
-    album: t.album?.title || '', dur: t.duration, coverUrl: t.album?.cover_medium || null,
-  }));
+const chanson = (t, album) => ({
+  id: 'deezer-' + t.id, kind: 'extrait', ref: String(t.id), title: t.title, artist: t.artist?.name || '',
+  album: t.album?.title || album?.title || '', dur: t.duration, coverUrl: t.album?.cover_medium || album?.cover_medium || null,
+});
+export const PAR_PAGE = 50;
+export const chercherDeezer = async (q, debut = 0) => (await deezer(`/search?limit=${PAR_PAGE}&index=${debut}&q=${encodeURIComponent(q)}`)).data.map(t => chanson(t));
+export const topDeezer = async () => (await deezer('/chart/0/tracks?limit=100')).data.map(t => chanson(t));
+
+/** Toutes les chansons d'une playlist ou d'un album Deezer, ou d'une playlist YouTube (avec clé). */
+export async function lirePlaylist(txt, cle) {
+  let u;
+  try { u = new URL(/^https?:/i.test(txt.trim()) ? txt.trim() : 'https://' + txt.trim()); } catch { throw new Error('Ce lien n’est pas complet. Copie l’adresse entière, avec https://'); }
+  const dz = /(^|\.)deezer\.com$/.test(u.hostname) && u.pathname.match(/\/(playlist|album)\/(\d+)/);
+  if (dz) {
+    const tete = await deezer(`/${dz[1]}/${dz[2]}`).catch(() => { throw new Error('Deezer ne trouve pas cette playlist. Vérifie qu’elle est publique.'); });
+    const l = [];
+    for (let i = 0; i < Math.min(tete.nb_tracks, 2000); i += 100) {
+      const { data } = await deezer(`/${dz[1]}/${dz[2]}/tracks?limit=100&index=${i}`);
+      if (!data.length) break;
+      l.push(...data.map(t => chanson(t, dz[1] === 'album' ? tete : null)));
+    }
+    return { nom: tete.title, pistes: l };
+  }
+  const liste = /(^|\.)youtube\.com$|^youtu\.be$/.test(u.hostname) && u.searchParams.get('list');
+  if (liste) {
+    if (!cle) throw new Error('Pour une playlist YouTube, active d’abord les chansons entières dans Réglages.');
+    const nom = (await youtube('playlists', { part: 'snippet', id: liste }, cle)).items[0]?.snippet.title;
+    if (!nom) throw new Error('YouTube ne trouve pas cette playlist. Vérifie qu’elle est publique ou non répertoriée.');
+    const l = []; let page;
+    do {
+      const r = await youtube('playlistItems', { part: 'snippet', maxResults: 50, playlistId: liste, ...(page && { pageToken: page }) }, cle);
+      for (const { snippet: s } of r.items) if (s.videoOwnerChannelTitle) l.push(depuisVideo(s.resourceId.videoId, s.title, s.videoOwnerChannelTitle));
+      page = r.nextPageToken;
+    } while (page && l.length < 2000);
+    return { nom, pistes: l };
+  }
+  throw new Error('Colle le lien d’une playlist ou d’un album Deezer, ou d’une playlist YouTube.');
+}
+function depuisVideo(id, titre, chaine) {
+  const net = titre.replace(/\s*[([][^)\]]*(official|officiel|clip|video|vidéo|audio|lyrics|paroles|visualizer|hd|4k)[^)\]]*[)\]]/gi, '').trim() || titre, i = net.indexOf(' - '), auto = / - Topic$/.test(chaine);
+  return { id: 'youtube-' + id, kind: 'youtube', ref: id, title: auto || i < 1 ? net : net.slice(i + 3), artist: auto || i < 1 ? chaine.replace(/ - Topic$/, '') : net.slice(0, i), dur: 0, coverUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` };
+}
+
+// YouTube : trouver la chanson entière. La clé gratuite est celle de la personne, gardée sur son appareil.
+async function youtube(quoi, param, cle) {
+  let r;
+  try { r = await fetch(`https://www.googleapis.com/youtube/v3/${quoi}?${new URLSearchParams({ ...param, key: cle })}`); }
+  catch { throw Object.assign(new Error('YouTube ne répond pas. Vérifie ta connexion.'), { code: 'reseau' }); }
+  if (r.ok) return r.json();
+  const e = (await r.json().catch(() => ({}))).error || {}, raison = [...(e.errors || []), ...(e.details || [])].map(x => x.reason).join(' ');
+  if (/quota|rateLimit/i.test(raison)) throw Object.assign(new Error('Les recherches YouTube gratuites du jour sont finies. Les chansons déjà trouvées marchent toujours, les autres demain.'), { code: 'quota' });
+  if (/API_KEY_INVALID|keyInvalid/.test(raison)) throw Object.assign(new Error('Google ne reconnaît pas cette clé. Copie-la en entier.'), { code: 'cle' });
+  if (/accessNotConfigured|SERVICE_DISABLED/.test(raison)) throw Object.assign(new Error('La clé est bonne, mais « YouTube Data API v3 » n’est pas activée dans ton projet Google.'), { code: 'cle' });
+  if (/REFERRER|ipRefererBlocked/i.test(raison) || r.status === 403) throw Object.assign(new Error('Cette clé refuse cette adresse. Vérifie ses restrictions dans la console Google.'), { code: 'cle' });
+  throw Object.assign(new Error('YouTube a répondu par une erreur. Réessaie dans un instant.'), { code: 'autre' });
+}
+export const verifierCle = cle => youtube('videos', { part: 'id', id: 'jNQXAC9IVRw' }, cle);
+
+export const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const AUTRES = ['live', 'cover', 'karaoke', 'instrumental', 'remix', 'sped up', 'slowed', 'reaction', '8d', 'nightcore', 'tutorial', 'concert', 'loop', '1 hour', 'reprise', 'parodie', 'parody'];
+const secondes = iso => { const m = iso?.match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/) || []; return (m[1] || 0) * 86400 + (m[2] || 0) * 3600 + (m[3] || 0) * 60 + +(m[4] || 0); };
+/** Note une vidéo : même durée, bon titre, chaîne de l'artiste, et pas une reprise. */
+export function noter(t, v) {
+  const titre = norm(v.snippet.title), chaine = v.snippet.channelTitle, voulu = norm(t.title.replace(/[([].*$/, '')), art = norm(t.artist), entier = norm(t.title);
+  const ecart = Math.abs(secondes(v.contentDetails.duration) - t.dur);
+  let n = -Math.min(ecart, 60) / 4 - (ecart > 90 ? 10 : 0);
+  if (` ${titre} `.includes(` ${voulu} `)) n += 6;
+  if (art && (norm(chaine).replace(/ /g, '').includes(art.replace(/ /g, '')))) n += 5; else if (art && titre.includes(art)) n += 2;
+  if (/ - Topic$/.test(chaine)) n += 3;
+  for (const m of AUTRES) if (` ${titre} `.includes(` ${m} `) && !` ${entier} `.includes(` ${m} `)) n -= 9;
+  return n;
+}
+export async function trouverYouTube(t, cle) {
+  const r = await youtube('search', { part: 'id', type: 'video', videoEmbeddable: 'true', videoSyndicated: 'true', maxResults: 10, q: `${t.artist} ${t.title.replace(/\s*[([](from|feat|ft|extrait|bande)\b[^)\]]*[)\]]/gi, '')}` }, cle);
+  const ids = r.items.map(x => x.id.videoId).filter(Boolean);
+  if (!ids.length) return [];
+  const { items } = await youtube('videos', { part: 'snippet,contentDetails', id: ids.join() }, cle);
+  return items.map(v => [noter(t, v), v.id]).filter(([n]) => n > -12).sort((a, b) => b[0] - a[0]).map(x => x[1]);
 }
 export const extraitDeezer = async id => (await deezer('/track/' + id)).preview;
 

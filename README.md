@@ -8,6 +8,8 @@
 Appli web sans serveur ni étape de construction : tout est dans `docs/`, en HTML, CSS et JavaScript.
 
 - **Sources** : fichiers MP3 ou MP4 (hors ligne), liens YouTube et TikTok (lecteurs officiels, avec internet), morceaux Audius en entier, extraits Deezer de 30 s.
+- **Chansons en entier** : avec une clé « YouTube Data API v3 » gratuite, saisie dans Réglages et gardée sur l'appareil, l'appli trouve la vidéo de chaque chanson et la lit dans le lecteur YouTube. Environ 100 nouvelles chansons par jour. Ne jamais mettre de clé dans ce dépôt, il est public.
+- **Playlists** : import par lien Deezer, ou YouTube avec la clé.
 - **Son** : basses, médiums, aigus et vitesse, par musique ou pour toutes.
 - **Paroles** : fichier `.lrc` par musique, 11 polices, 10 effets, 4 forces. Le rythme est réglé en haut de `docs/js/paroles.js`.
 - **Données** : tout reste sur l'appareil. « Exporter » crée un fichier `.baladeur` à importer sur un autre appareil.

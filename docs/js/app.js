@@ -4,11 +4,10 @@ import { lireTags } from './tags.js';
 import { lireLRC, texteDe } from './lrc.js';
 import { Moteur, PLAT, iOS } from './audio.js';
 import { Scene, POLICES, EFFETS, FORCES, calme } from './paroles.js';
-import { chercherAudius, chercherDeezer, extraitDeezer, fluxAudius, fichierAudius, analyserLien } from './catalogue.js';
+import { chercherAudius, chercherDeezer, topDeezer, extraitDeezer, fluxAudius, fichierAudius, analyserLien, lirePlaylist, trouverYouTube, verifierCle, norm, PAR_PAGE } from './catalogue.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const mmss = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
 const octets = n => n > 1e9 ? (n / 1e9).toFixed(1).replace('.', ',') + ' Go' : Math.max(1, Math.round(n / 1e6)) + ' Mo';
 const signe = v => (v > 0 ? '+' : v < 0 ? '−' : '') + String(Math.abs(v)).replace('.', ',');
@@ -19,7 +18,7 @@ const STYLE = { police: 'space', effet: 'montee', force: 1, taille: 25, animer: 
 const S = {
   pistes: new Map(), listes: [], vue: 'musique', liste: null, filtre: 'tout', tri: 'recent', q: '', res: {}, ctx: {},
   file: [], origine: null, idx: -1, alea: false, rep: 'non', eq: { ...PLAT }, style: { ...STYLE }, volume: 1,
-  volet: 'lecture', pos: 0, attente: true,
+  volet: 'lecture', pos: 0, attente: true, cleYT: '',
 };
 const passagers = new Map();                    // résultats de recherche pas encore ajoutés
 const piste = id => S.pistes.get(id) || passagers.get(id);
@@ -35,9 +34,9 @@ const attentes = new Map();
 function plusTard(cle, fn, ms = 350) { clearTimeout(attentes.get(cle)); attentes.set(cle, setTimeout(fn, ms)); }
 const garder = t => S.pistes.has(t.id) && plusTard(t.id, () => db.ecrire('tracks', t).catch(panne));
 const garderTout = () => plusTard('reglages', () => {
-  const { eq, style, tri, alea, rep, volume, origine } = S, bons = a => a?.filter(id => S.pistes.has(id));
+  const { eq, style, tri, alea, rep, volume, origine, cleYT } = S, bons = a => a?.filter(id => S.pistes.has(id));
   const c = cours();
-  db.ecrire('kv', { eq, style, tri, alea, rep, volume, origine: bons(origine), file: bons(S.file), cours: c?.id, pos: moteur.type ? moteur.brut : S.pos }, 'reglages').catch(() => {});
+  db.ecrire('kv', { eq, style, tri, alea, rep, volume, cleYT, origine: bons(origine), file: bons(S.file), cours: c?.id, pos: moteur.type ? moteur.brut : S.pos }, 'reglages').catch(() => {});
 });
 function panne(e) {
   annoncer(e?.name === 'QuotaExceededError' ? 'Plus de place sur l’appareil : supprime quelques musiques.' : 'L’enregistrement a échoué. Vérifie la place libre et que tu n’es pas en navigation privée.');
@@ -123,6 +122,18 @@ async function charger(jouer = true, a = 0) {
   if (!lisible(t)) { S.attente = true; annoncer(`« ${t.title} » a besoin d’internet. Ajoute le fichier MP3 pour l’écouter partout.`); return; }
   let source;
   try {
+    if (entiere(t)) {
+      $('source').textContent = 'Recherche sur YouTube…';   // chanson du catalogue : on cherche sa vidéo YouTube, une seule fois
+      try {
+        const ids = await trouverYouTube(t, S.cleYT);
+        if (!ids.length) t.introuvable = true, garder(t);
+        if (!ids.length) throw new Error(`YouTube n’a pas « ${t.title} » en entier. Voici l’extrait.`);
+        Object.assign(t, { kind: 'youtube', ref: ids[0], alt: ids.slice(1) }); garder(t);
+      } catch (e) { if (n === nCharge) annoncer(e.message); }
+      if (n !== nCharge) return;
+      $('source').textContent = 'Extrait de 30 s';
+      if (t.kind === 'youtube' || t.introuvable) { rendreCours(); if (S.vue === 'recherche') rendreRes(); else rendreVue(); }
+    }
     if (t.kind === 'file') {
       const blob = await blobDe(t.id);
       if (!blob) throw new Error('Le fichier de cette musique a disparu de l’appareil. Ajoute-le à nouveau.');
@@ -153,7 +164,11 @@ function decaler(d, auto) {
   annoncer('Sans internet, seules les musiques « hors ligne » se lisent.');
 }
 moteur.addEventListener('fin', () => { if (S.rep === 'une') { moteur.aller(0); moteur.jouer(); } else decaler(1, true); });
-moteur.addEventListener('erreur', e => annoncer(essai && moteur.type !== 'el' ? 'YouTube et TikTok sont bloqués dans cet aperçu. Ils marchent dans l’appli installée.' : e.detail));
+moteur.addEventListener('erreur', e => {
+  const t = cours();
+  if (moteur.refus && t?.alt?.length) { t.ref = t.alt.shift(); garder(t); return charger(true); }   // vidéo bloquée : la suivante
+  annoncer(essai && moteur.type !== 'el' ? 'YouTube et TikTok sont bloqués dans cet aperçu. Ils marchent dans l’appli installée.' : e.detail);
+});
 moteur.addEventListener('etat', etat);
 moteur.addEventListener('duree', () => {
   const t = cours();
@@ -191,12 +206,14 @@ if ('mediaSession' in navigator) for (const [a, f] of Object.entries({ play: lec
   try { navigator.mediaSession.setActionHandler(a, f); } catch { /* action inconnue ici */ }
 
 /* ---------- vues ---------- */
+const entiere = t => t.kind === 'extrait' && !t.introuvable && S.cleYT && !essai;      // extrait que YouTube peut donner en entier
+const sourceDe = t => entiere(t) ? 'en entier' : SOURCES[t.kind];
 const SOURCES = { file: 'hors ligne', youtube: 'YouTube', tiktok: 'TikTok', audius: 'Audius', extrait: 'extrait 30 s' };
 function ligne(t, ctx) {
   const dedans = S.pistes.has(t.id);
   const droite = !dedans ? `<button class="rond" data-act="prendre" data-id="${esc(t.id)}" aria-label="Ajouter ${esc(t.title)} à ma musique">${ic.plus}</button>`
-    : (t.kind === 'extrait' ? `<button class="mince" data-act="source" data-id="${esc(t.id)}">Ajouter le son</button>` : '') + `<button class="rond" data-act="menu" data-id="${esc(t.id)}" aria-label="Options de ${esc(t.title)}">${ic.points}</button>`;
-  return `<li class="ligne${cours()?.id === t.id ? ' cours' : ''}" data-l="${esc(t.id)}"><button class="corps" data-act="jouer" data-id="${esc(t.id)}" data-ctx="${ctx}">${vignette(t)}<span><strong>${esc(t.title)}</strong><small>${esc([t.artist, SOURCES[t.kind]].filter(Boolean).join(' · '))}</small></span>${t.dur && !(dedans && t.kind === 'extrait') ? `<span class="duree">${mmss(t.dur)}</span>` : ''}</button>${droite}</li>`;
+    : (t.kind === 'extrait' && !entiere(t) ? `<button class="mince" data-act="source" data-id="${esc(t.id)}">Ajouter le son</button>` : '') + `<button class="rond" data-act="menu" data-id="${esc(t.id)}" aria-label="Options de ${esc(t.title)}">${ic.points}</button>`;
+  return `<li class="ligne${cours()?.id === t.id ? ' cours' : ''}" data-l="${esc(t.id)}"><button class="corps" data-act="jouer" data-id="${esc(t.id)}" data-ctx="${ctx}">${vignette(t)}<span><strong>${esc(t.title)}</strong><small>${esc([t.artist, sourceDe(t)].filter(Boolean).join(' · '))}</small></span>${t.dur && !(dedans && t.kind === 'extrait') ? `<span class="duree">${mmss(t.dur)}</span>` : ''}</button>${droite}</li>`;
 }
 function lignes(l, ctx) { S.ctx[ctx] = l.map(t => t.id); return `<ul>${l.map(t => ligne(t, ctx)).join('')}</ul>`; }
 const FILTRES = { tout: ['Tout', () => true], fav: ['Favoris', t => t.fav], hors: ['Hors ligne', t => t.kind === 'file'], afaire: ['À compléter', t => t.kind === 'extrait'] };
@@ -204,7 +221,7 @@ function visibles() {
   const l = [...S.pistes.values()].filter(FILTRES[S.filtre][1]);
   return S.tri === 'recent' ? l.sort((a, b) => b.added - a.added) : l.sort((a, b) => (S.tri === 'titre' ? 0 : (a.artist || 'zzz').localeCompare(b.artist || 'zzz', 'fr')) || a.title.localeCompare(b.title, 'fr'));
 }
-const total = l => `${l.length} ${l.length > 1 ? 'musiques' : 'musique'}, ${Math.round(l.reduce((s, t) => s + (t.kind === 'extrait' ? 0 : t.dur || 0), 0) / 60)} min`;
+const total = l => { const m = Math.round(l.reduce((s, t) => s + (t.kind === 'extrait' && !entiere(t) ? 0 : t.dur || 0), 0) / 60); return `${l.length} ${l.length > 1 ? 'musiques' : 'musique'}${m ? `, ${m > 90 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`}` : ''}`; };
 
 const VUES = {
   musique() {
@@ -229,6 +246,8 @@ ${S.listes.length ? `<div class="listes">${S.listes.map(x => { const l = x.ids.m
   },
   recherche: () => `<div class="entete"><h1>Recherche</h1><input type="search" id="q" placeholder="Titre ou artiste" aria-label="Titre ou artiste" autocomplete="off" enterkeyhint="search" value="${esc(S.q)}"></div><div id="res"></div>`,
   reglages: () => `<div class="entete"><h1>Réglages</h1></div>
+<section class="reg"><h2>Chansons en entier</h2>${S.cleYT ? '<p class="doux">Activé : chaque chanson de la recherche se lit en entier, dans le lecteur YouTube.</p><div class="rangee"><button class="b" data-act="cle">Changer la clé</button><button class="b" data-act="oter-cle">Désactiver</button></div>'
+    : '<p class="doux">Sans ça, la recherche donne des extraits de 30 s. Avec une clé YouTube gratuite, l’appli trouve et lit chaque chanson en entier.</p><div><button class="b p" data-act="cle">Activer</button></div>'}</section>
 <section class="reg"><h2>Installer l’appli</h2>${installation()}</section>
 <section class="reg"><h2>Ce qui marche sans internet</h2><table><tr><td></td><td>Sans internet</td><td>Basses, aigus</td><td>Vitesse</td></tr>
 <tr><th>Fichier MP3, MP4</th><td>Oui</td><td>Oui</td><td>Oui</td></tr><tr><th>Audius</th><td>Non</td><td>Oui</td><td>Oui</td></tr><tr><th>Lien YouTube</th><td>Non</td><td>Non</td><td>Oui</td></tr><tr><th>Lien TikTok</th><td>Non</td><td>Non</td><td>Non</td></tr></table>
@@ -265,23 +284,30 @@ async function place() {
 function rendreRes() {
   const r = $('res'); if (!r) return;
   const q = norm(S.q), R = S.res;
-  if (!q) { r.innerHTML = '<p class="doux">Cherche dans ta musique et en ligne. Si une chanson n’est pas disponible en entier, tu pourras y mettre un fichier, un lien YouTube ou un lien TikTok.</p>'; return; }
+  const activer = S.cleYT || essai ? '' : '<div class="rangee" style="margin:6px 0 10px"><button class="b p" data-act="cle">Avoir les chansons en entier</button></div>';
+  if (!q) {
+    if (essai || !navigator.onLine) { r.innerHTML = '<p class="doux">Cherche dans ta musique. Le catalogue en ligne demande l’appli installée et internet.</p>'; return; }
+    if (S.top === undefined) { S.top = null; topDeezer().then(l => { l.forEach(t => passagers.has(t.id) || passagers.set(t.id, t)); S.top = l.map(t => t.id); }, () => { S.top = undefined; }).then(() => !norm(S.q) && S.top && rendreRes()); }
+    r.innerHTML = `<section class="section" style="margin-top:0"><h2>Les plus écoutées en ce moment</h2><p class="doux">${S.cleYT ? 'En entier, dans le lecteur YouTube.' : 'Extraits de 30 s fournis par Deezer.'}</p>${activer}${S.top ? `<div class="rangee" style="margin-bottom:6px"><button class="b" data-act="tout-prendre" data-ctx="top">Tout ajouter</button><button class="b" data-act="playlist">Importer une playlist</button></div>${lignes(S.top.map(piste).filter(Boolean), 'top')}` : '<p>Chargement…</p>'}</section>`;
+    return;
+  }
   const mien = [...S.pistes.values()].filter(t => norm(`${t.title} ${t.artist} ${t.album || ''}`).includes(q));
   const bloc = (titre, note, l, ctx) => `<section class="section"><h2>${titre}</h2><p class="doux">${note}</p>${l === undefined ? '<p>Recherche…</p>' : l === null ? '<p>Pas de réponse. Vérifie ta connexion et réessaie.</p>' : l.length ? lignes(l, ctx) : '<p>Aucun résultat.</p>'}</section>`;
   const sauf = l => l && l.filter(t => !S.pistes.has(t.id));
   r.innerHTML = (mien.length ? `<section class="section" style="margin-top:0"><h2>Dans ma musique</h2>${lignes(mien, 'mien')}</section>` : '') +
     (essai || !navigator.onLine ? `<p class="doux section">${essai ? 'La recherche en ligne est bloquée dans cet aperçu.' : 'Tu es hors ligne : la recherche montre seulement ta musique.'}</p>`
-      : bloc('Toutes les chansons', 'Extrait de 30 s fourni par Deezer. Ajoute la chanson, puis son fichier ou un lien.', sauf(R.deezer), 'deezer') +
+      : bloc('Toutes les chansons', S.cleYT ? 'En entier, dans le lecteur YouTube.' : 'Extrait de 30 s fourni par Deezer. Ajoute la chanson, puis son fichier ou un lien.', sauf(R.deezer), 'deezer') + (R.deezer?.length ? activer : '') + (R.suite ? '<div class="rangee"><button class="b" data-act="plus-res">Voir plus de résultats</button></div>' : '') +
         bloc('En entier et gratuit', 'Morceaux publiés sur Audius par leurs artistes.', sauf(R.audius), 'audius'));
 }
 let nRech = 0;
+const garderRes = l => l && l.map(t => { if (!passagers.has(t.id)) passagers.set(t.id, t); return passagers.get(t.id); });   // on garde la vidéo déjà trouvée
 function chercher() {
-  const q = S.q.trim(), n = ++nRech; S.res = {}; rendreRes();
+  const q = S.q.trim(), n = ++nRech; S.res = {}; S.debut = 0; rendreRes();
   if (!q || essai || !navigator.onLine) return;
   plusTard('recherche', () => {
     if (n !== nRech) return;
     for (const [k, fn] of [['deezer', chercherDeezer], ['audius', chercherAudius]])
-      fn(q).catch(() => null).then(l => { if (n !== nRech) return; S.res[k] = l; l?.forEach(t => passagers.set(t.id, t)); rendreRes(); });
+      fn(q).catch(() => null).then(l => { if (n !== nRech) return; S.res[k] = garderRes(l); if (k === 'deezer') S.res.suite = l?.length === PAR_PAGE; rendreRes(); });
   }, 450);
 }
 
@@ -293,7 +319,7 @@ function rendreCours() {
   $('mini').hidden = !t;
   $('mini').innerHTML = t ? `<button class="corps" data-act="ouvrir-appareil" aria-label="Ouvrir le lecteur : ${esc(t.title)}">${vignette(t)}<span><strong>${esc(t.title)}</strong><small>${esc(t.artist || SOURCES[t.kind])}</small></span></button><button class="rond" data-act="lecture"></button><button class="rond" data-act="suivant" aria-label="Suivant">${ic.suivant}</button><i></i>` : '';
   $('titre').textContent = t?.title || 'Aucune musique'; $('artiste').textContent = t?.artist || (t ? 'Artiste inconnu' : 'Appuie sur lecture pour commencer');
-  $('source').textContent = t ? { file: 'Marche sans internet', youtube: 'Depuis YouTube, internet requis', tiktok: 'Depuis TikTok, internet requis', audius: 'Depuis Audius, internet requis', extrait: 'Extrait de 30 s' }[t.kind] : 'Baladeur';
+  $('source').textContent = t ? { file: 'Marche sans internet', youtube: 'Depuis YouTube, internet requis', tiktok: 'Depuis TikTok, internet requis', audius: 'Depuis Audius, internet requis', extrait: entiere(t) ? 'Recherche sur YouTube' : 'Extrait de 30 s' }[t.kind] : 'Baladeur';
   $('btn-menu').style.visibility = $('btn-coeur').style.visibility = t && S.pistes.has(t.id) ? '' : 'hidden';
   $('btn-coeur').innerHTML = t?.fav ? ic.coeurP : ic.coeur; $('btn-coeur').setAttribute('aria-pressed', !!t?.fav);
   $('t-total').textContent = mmss(t?.kind === 'extrait' ? 30 : t?.dur);
@@ -315,7 +341,7 @@ function rendreDeck(haut) {
     const s = S.file.slice(S.idx + 1);
     d.innerHTML = `<div class="pan"><h3>À suivre</h3>${s.length ? `<ul>${s.slice(0, 100).map((id, i) => { const x = piste(id); return x ? `<li class="ligne"><button class="corps" data-act="sauter" data-v="${S.idx + 1 + i}">${vignette(x)}<span><strong>${esc(x.title)}</strong><small class="doux">${esc(x.artist)}</small></span></button><button class="rond" data-act="oter-file" data-v="${S.idx + 1 + i}" aria-label="Retirer ${esc(x.title)} de la file">${ic.croix}</button></li>` : ''; }).join('')}</ul>` : '<p class="doux">Rien après cette musique. Lance une playlist, ou choisis « Lire ensuite » dans les options d’une musique.</p>'}</div>`;
   } else if (!t) d.innerHTML = '';
-  else if (t.kind === 'extrait') d.innerHTML = `<div class="sans"><p>Cette chanson n’est pas disponible en entier ici.<br>Ajoute son fichier, ou un lien YouTube ou TikTok.</p><button class="b p" data-act="source" data-id="${esc(t.id)}">Ajouter le son</button></div>`;
+  else if (t.kind === 'extrait') d.innerHTML = `<div class="sans"><p>Cette chanson n’est pas disponible en entier ici.<br>Ajoute son fichier, ou un lien YouTube ou TikTok.</p><button class="b p" data-act="source" data-id="${esc(t.id)}">Ajouter le son</button>${S.cleYT || essai ? '' : '<button class="b" data-act="cle">Avoir les chansons en entier</button>'}</div>`;
   else if (t.lrc) {
     d.innerHTML = `<div class="boite-paroles"><div id="scene"></div><button class="rond" data-act="plein" aria-label="Paroles en grand">${ic.grand}</button></div>`;
     scene = new Scene($('scene')); scene.regler(lireLRC(t.lrc), styleDe(t));
@@ -467,7 +493,7 @@ function dialogSource(t) {
   ouvrir(t ? `Le son de « ${t.title} »` : 'Ajouter de la musique', `<div class="choix">
 <button data-act="fichier-pour"${id}>${ic.fichier}<span>Fichier MP3 ou MP4<small>Marche sans internet, avec basses, aigus et vitesse</small></span></button>
 <button data-act="lien" data-v="YouTube"${id}>${ic.lien}<span>Lien YouTube<small>Avec internet, dans le lecteur YouTube</small></span></button>
-<button data-act="lien" data-v="TikTok"${id}>${ic.lien}<span>Lien TikTok<small>Avec internet, dans le lecteur TikTok</small></span></button></div>${t ? '' : '<p class="doux">Tu peux choisir plusieurs fichiers d’un coup, avec leurs .lrc : même nom, et les paroles se mettent toutes seules.</p>'}`);
+<button data-act="lien" data-v="TikTok"${id}>${ic.lien}<span>Lien TikTok<small>Avec internet, dans le lecteur TikTok</small></span></button>${t ? '' : `<button data-act="playlist">${ic.listes}<span>Playlist entière<small>Deezer ou YouTube, toutes les chansons d’un coup</small></span></button>`}</div>${t ? '' : '<p class="doux">Tu peux choisir plusieurs fichiers d’un coup, avec leurs .lrc : même nom, et les paroles se mettent toutes seules.</p>'}`);
 }
 function dialogLien(t, site) {
   const q = t ? encodeURIComponent(`${t.title} ${t.artist}`.trim()) : '', url = site === 'YouTube' ? 'https://www.youtube.com/results?search_query=' + q : 'https://www.tiktok.com/search?q=' + q;
@@ -481,8 +507,41 @@ function dialogLien(t, site) {
       if (r.fichier) { fermer(); return importer([r.fichier], t); }
       const p = t || { id: neuf(), added: Date.now(), title: r.title || 'Vidéo ' + site, artist: r.artist || '', dur: 0 };
       if (t?.kind === 'file') await db.effacer('blobs', t.id);
-      Object.assign(p, { kind: r.kind, ref: r.ref, coverUrl: p.coverUrl || r.coverUrl, dur: 0 });
+      Object.assign(p, { kind: r.kind, ref: r.ref, alt: null, coverUrl: p.coverUrl || r.coverUrl, dur: 0 });
       await ranger(p); fermer(); apresAjout(p); annoncer(`« ${p.title} » est prête.`);
+    } catch (x) { if (!$('err')) return; $('err').textContent = x.message; $('err').hidden = false; b.disabled = false; }
+  };
+}
+function dialogPlaylist() {
+  ouvrir('Importer une playlist', `<form class="dedans" style="padding:0"><label class="champ">Lien de la playlist<input type="text" id="lien" inputmode="url" autocomplete="off" placeholder="https://www.deezer.com/playlist/…"></label><p class="err" id="err" role="alert" hidden></p><button class="b p">Tout ajouter</button><p class="doux">Playlist ou album Deezer, ou playlist YouTube. Elle doit être publique. Pour Spotify ou Apple Music, transfère-la d’abord vers YouTube ou Deezer avec un service de transfert.</p></form>`);
+  $('lien').focus();
+  feuille.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'Lecture de la playlist…'; $('err').hidden = true;
+    try {
+      if (essai) throw new Error('L’import est bloqué dans cet aperçu. Il marche dans l’appli installée.');
+      const { nom, pistes } = await lirePlaylist($('lien').value, S.cleYT);
+      if (!pistes.length) throw new Error('Cette playlist est vide.');
+      const ids = await prendreTout(pistes), l = { id: neuf(), nom, ids };
+      S.listes.push(l); await db.ecrire('lists', l); fermer(); S.liste = l.id; aller('listes');
+      annoncer(`« ${nom} » importée : ${total(ids.map(piste))}.`);
+    } catch (x) { if (!$('err')) return annoncer(x.message); $('err').textContent = x.message; $('err').hidden = false; b.disabled = false; b.textContent = 'Tout ajouter'; }
+  };
+}
+async function prendreTout(l) {
+  const ids = [...new Set(l.map(t => t.id))], n = Date.now();
+  for (const [i, id] of ids.entries()) if (!S.pistes.has(id)) await ranger({ ...(passagers.get(id) || l.find(t => t.id === id)), added: n - i });
+  return ids;
+}
+function dialogCle() {
+  ouvrir('Chansons en entier', `<p>L’appli cherche chaque chanson sur YouTube et la lit en entier, avec internet. Il lui faut une clé Google, gratuite. Fais-le sur un PC, c’est plus simple.</p>
+<ol class="etapes"><li>Ouvre <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a>, crée un projet si Google le demande, puis appuie sur « Activer ».</li><li>Ouvre <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Identifiants</a>, puis « Créer des identifiants » et « Clé API ».</li><li>Conseillé : limite la clé à « YouTube Data API v3 » et au site <code>${esc(location.origin)}</code></li><li>Copie la clé et colle-la ici.</li></ol>
+<form class="dedans" style="padding:0"><label class="champ">Clé API<input type="text" id="cle-yt" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza…"></label><p class="err" id="err" role="alert" hidden></p><button class="b p">Vérifier et activer</button></form>
+<p class="doux">La clé reste sur cet appareil. Compte environ 100 nouvelles chansons par jour. Une chanson déjà trouvée ne compte plus. <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">Conditions de YouTube</a></p>`);
+  feuille.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const b = e.target.querySelector('button'), v = $('cle-yt').value.trim(); if (!v) return; b.disabled = true; $('err').hidden = true;
+    try {
+      if (essai) throw new Error('Impossible dans cet aperçu. Fais-le dans l’appli installée.');
+      await verifierCle(v); S.cleYT = v; garderTout(); fermer(); rendreVue(); rendreDeck(); annoncer('C’est activé : les chansons de la recherche se lisent en entier.');
     } catch (x) { if (!$('err')) return; $('err').textContent = x.message; $('err').hidden = false; b.disabled = false; }
   };
 }
@@ -494,6 +553,7 @@ function menu(t) {
   ouvrir(t.title, `<div class="actions">${a('ensuite', 'Lire ensuite')}${a('vers-liste', 'Ajouter à une playlist')}${a('coeur', t.fav ? 'Retirer des favoris' : 'Mettre en favori')}
 ${L ? a('monter', 'Monter dans la playlist') + a('descendre', 'Descendre dans la playlist') + a('oter-liste', 'Retirer de la playlist') : ''}
 ${a('source', t.kind === 'file' ? 'Changer le son' : 'Ajouter le fichier ou un autre lien')}${t.telechargeable && t.kind === 'audius' ? a('garder-hl', 'Garder hors ligne') : ''}
+${t.kind === 'youtube' && t.alt?.length ? a('autre', 'Essayer une autre vidéo YouTube') : ''}
 ${a('importer-lrc', t.lrc ? 'Changer les paroles .lrc' : 'Importer les paroles .lrc')}${a('infos', 'Modifier le titre et l’artiste')}${a('pochette', 'Changer la pochette')}${a('supprimer', 'Supprimer', 'danger')}</div>`);
 }
 
@@ -528,7 +588,7 @@ async function importer(l, t) {
     const d = await duree(f);
     if (d === null) { refus.push(f.name); continue; }
     try {
-      if (t && !i) { await db.ecrire('blobs', f, t.id); tampon = null; Object.assign(t, { kind: 'file', ref: null, dur: d, fichier: sansExt(f.name) }); await ranger(t); apresAjout(t); n++; continue; }
+      if (t && !i) { await db.ecrire('blobs', f, t.id); tampon = null; Object.assign(t, { kind: 'file', ref: null, alt: null, dur: d, fichier: sansExt(f.name) }); await ranger(t); apresAjout(t); n++; continue; }
       const g = await lireTags(f), p = { id: neuf(), kind: 'file', title: g.titre, artist: g.artiste, album: g.album || '', cover: g.pochette || null, dur: d, added: Date.now() + i, fichier: sansExt(f.name) };
       await db.ecrire('blobs', f, p.id); await ranger(p); n++;
     } catch (e) { panne(e); break; }
@@ -590,7 +650,7 @@ const A = {
   aller: b => { S.liste = null; aller(b.dataset.v); },
   liste: b => { S.liste = b.dataset.v || null; aller('listes'); },
   filtre: b => { S.filtre = b.dataset.v; rendreVue(); },
-  jouer: (b, id) => { if (cours()?.id === id && !S.attente) return lecture(); jouerListe(S.ctx[b.dataset.ctx], id); },
+  jouer: (b, id) => { document.activeElement?.blur(); A['ouvrir-appareil'](); if (cours()?.id !== id || S.attente) jouerListe(S.ctx[b.dataset.ctx], id); else if (!moteur.joue) moteur.jouer(); },
   lecture, ajouter: () => dialogSource(), source: (b, id) => dialogSource(piste(id)),
   suivant: () => decaler(1), precedent: () => decaler(-1),
   alea() { S.alea = !S.alea; if (S.alea) { if (S.file.length) melanger(); } else if (S.origine) { const id = S.file[S.idx]; S.file = S.origine; S.idx = S.file.indexOf(id); S.origine = null; } $('btn-alea').setAttribute('aria-pressed', S.alea); if (S.volet === 'file') rendreDeck(); garderTout(); },
@@ -600,8 +660,13 @@ const A = {
     try { await ranger(t); } catch (e) { return panne(e); }
     if (t.coverUrl) fetch(t.coverUrl).then(r => r.ok && r.blob()).then(c => { if (c) { t.cover = c; garder(t); } }).catch(() => {});
     rendreRes(); if (cours()?.id === id) rendreCours();
-    if (t.kind === 'extrait') dialogSource(t); else annoncer(`« ${t.title} » ajoutée à ta musique.`);
+    if (t.kind === 'extrait' && !entiere(t)) dialogSource(t); else annoncer(`« ${t.title} » ajoutée à ta musique.`);
   },
+  cle: dialogCle, playlist: dialogPlaylist,
+  'oter-cle': () => { const v = S.cleYT; S.cleYT = ''; garderTout(); rendreVue(); annoncer('Désactivé.', 'Annuler', () => { S.cleYT = v; garderTout(); rendreVue(); }); },
+  autre: (b, id) => { const t = piste(id); fermer(); t.alt.push(t.ref); t.ref = t.alt.shift(); garder(t); if (cours() === t) changer(); else jouerListe([id], id); },
+  'tout-prendre': async b => { const l = S.ctx[b.dataset.ctx].map(piste), n = S.pistes.size; b.disabled = true; try { await prendreTout(l); } catch (e) { return panne(e); } rendreRes(); annoncer(`${S.pistes.size - n} musiques ajoutées.`); },
+  'plus-res': async b => { const n = nRech, l0 = S.res.deezer; b.disabled = true; b.textContent = 'Recherche…'; const l = await chercherDeezer(S.q.trim(), S.debut = (S.debut || 0) + PAR_PAGE).catch(() => null); if (n !== nRech) return; if (l) { S.res.deezer = l0.concat(garderRes(l).filter(t => !l0.includes(t))); S.res.suite = l.length === PAR_PAGE; } else { S.debut -= PAR_PAGE; annoncer('Pas de réponse. Réessaie dans un instant.'); } rendreRes(); },
   menu: (b, id) => menu(piste(id)), 'menu-cours': () => menu(cours()),
   coeur: (b, id) => { const t = piste(id); t.fav = !t.fav; garder(t); fermer(); rendreVue(); if (cours() === t) { $('btn-coeur').innerHTML = t.fav ? ic.coeurP : ic.coeur; $('btn-coeur').setAttribute('aria-pressed', t.fav); } },
   'coeur-cours': () => A.coeur(null, cours().id),
@@ -625,7 +690,7 @@ const A = {
     try { const r = await fetch(fichierAudius(t.ref)); if (!r.ok) throw 0; const f = await r.blob(); if (await duree(f) === null) throw 0; await db.ecrire('blobs', f, t.id); t.kind = 'file'; await ranger(t); apresAjout(t); annoncer(`« ${t.title} » marche maintenant sans internet.`); }
     catch (e) { if (e?.name === 'QuotaExceededError') panne(e); else annoncer('Le téléchargement a échoué. Réessaie avec une bonne connexion.'); }
   },
-  'ouvrir-appareil': () => $('appareil').classList.add('ouvert'), 'fermer-appareil': () => $('appareil').classList.remove('ouvert'),
+  'ouvrir-appareil': () => { S.volet = 'lecture'; rendreDeck(true); $('appareil').classList.add('ouvert'); }, 'fermer-appareil': () => $('appareil').classList.remove('ouvert'),
   volet: b => { S.volet = b.dataset.v; rendreDeck(true); }, plein: ouvrirPlein, 'fermer-plein': fermerPlein,
   sauter: b => { S.idx = +b.dataset.v; changer(); }, 'oter-file': b => { S.file.splice(+b.dataset.v, 1); rendreDeck(); garderTout(); },
   preset: b => changerEq(b.closest('[data-portee]').dataset.portee, { ...PLAT, ...PRESETS[b.dataset.v][1] }),

@@ -143,6 +143,7 @@ dialog.coque{background:var(--coque);color:var(--surcoque)}
 .actions button,.choix button{display:flex;align-items:center;gap:14px;width:100%;min-height:50px;font-weight:600}
 .actions .danger{color:light-dark(#b3141b,#ff9a8f)}
 .choix{display:grid;gap:8px}.choix button{background:var(--carte);border-radius:14px;padding:12px 16px}.choix small{display:block;font-weight:400;color:var(--doux);font-size:14px}
+.etapes{margin:0;padding-inline-start:22px;display:grid;gap:8px}.dedans a:not(.b){color:var(--fort);font-weight:600}code{overflow-wrap:anywhere;font-size:14px}
 .champ{display:grid;gap:6px;font-weight:600}
 .err{color:light-dark(#b3141b,#ff9a8f);font-weight:600}
 #annonce{position:fixed;inset:calc(10px + var(--st)) 0 auto 0;margin:0 auto;border:0;width:max-content;max-width:calc(100vw - 32px);background:var(--encre);color:var(--fond);border-radius:14px;padding:12px 16px;font-weight:600}

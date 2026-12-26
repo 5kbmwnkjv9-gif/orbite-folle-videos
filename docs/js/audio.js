@@ -110,9 +110,10 @@ export class Moteur extends EventTarget {
     this.jeton++;
     this.a.pause(); this.b.pause();
     clearTimeout(this.cuisson);
-    clearInterval(this.pouls); this.yt?.destroy?.(); this.yt = null;
+    // On garde le lecteur YouTube d'une chanson à l'autre : l'iPhone ne laisse enchaîner que celui déjà touché.
+    if (this.yt) { this.ytActif = 0; if (this.ytPret) this.yt.pauseVideo(); }
+    else this.video.replaceChildren();
     if (this.surTT) { removeEventListener('message', this.surTT); this.surTT = null; }
-    this.video.replaceChildren(); this.pret = false;
     this.etat(false); this.temps0 = 0;
   }
 
@@ -121,6 +122,7 @@ export class Moteur extends EventTarget {
     this.arreter();
     const j = this.jeton;
     this.type = source.type; this.eq = { ...PLAT, ...eq }; this.dur = dur;
+    if (source.type !== 'youtube' && this.yt) { if (this.ytPret) this.yt.destroy(); this.yt = null; this.ytPret = false; this.video.replaceChildren(); }
     if (source.type === 'youtube') return this.chargerYouTube(source.ref, a, jouer, j);
     if (source.type === 'tiktok') return this.chargerTikTok(source.ref, a, jouer);
     if (this.url) URL.revokeObjectURL(this.url);
@@ -219,24 +221,38 @@ export class Moteur extends EventTarget {
     let YT;
     try { YT = await chargerYT(); } catch (e) { if (j === this.jeton) this.dire('erreur', e.message); return; }
     if (j !== this.jeton) return;
+    this.ytActif = j; this.voulu = { id, a, jouer };
+    if (this.yt) { if (this.ytPret) this.lancerYT(); return; }
     const d = document.createElement('div');
     this.video.replaceChildren(d);
     this.yt = new YT.Player(d, {
       videoId: id, width: '100%', height: '100%',
       playerVars: { playsinline: 1, rel: 0, autoplay: jouer ? 1 : 0, start: Math.floor(a) },
       events: {
-        onReady: () => { if (j !== this.jeton) return; this.pret = true; this.appliquerVitesse(); this.dur = this.yt.getDuration() || this.dur; this.dire('duree'); if (jouer) this.yt.playVideo(); },
+        onReady: () => {
+          this.ytPret = true;
+          if (this.ytActif !== this.jeton) return;
+          if (this.voulu.id !== id) return this.lancerYT();
+          this.appliquerVitesse(); this.dur = this.yt.getDuration() || this.dur; this.dire('duree');
+          if (this.voulu.jouer) this.yt.playVideo();
+        },
         onStateChange: e => {
-          if (j !== this.jeton) return;
+          if (this.ytActif !== this.jeton) return;
           if (e.data === 0) { this.etat(false); this.dire('fin'); }
           else if (e.data === 1) { this.etat(true); this.dur = this.yt.getDuration(); this.dire('duree'); this.appliquerVitesse(); }
           else if (e.data === 2) this.etat(false);
         },
-        onError: e => j === this.jeton && this.dire('erreur', e.data === 101 || e.data === 150
+        onError: e => { if (this.ytActif === this.jeton) { this.refus = [5, 100, 101, 150, 153].includes(e.data); this.dire('erreur', e.data === 101 || e.data === 150
           ? 'Le propriétaire de cette vidéo interdit la lecture hors de YouTube. Essaie un autre lien ou un fichier.'
-          : 'YouTube ne peut pas lire cette vidéo.'),
+          : 'YouTube ne peut pas lire cette vidéo.'); this.refus = false; } },
       },
     });
+  }
+
+  lancerYT() {
+    const { id, a, jouer } = this.voulu, v = { videoId: id, startSeconds: a };
+    if (jouer) this.yt.loadVideoById(v); else this.yt.cueVideoById(v);
+    this.appliquerVitesse();
   }
 
   // --- TikTok ---
@@ -251,7 +267,7 @@ export class Moteur extends EventTarget {
       if (typeof m === 'string') try { m = JSON.parse(m); } catch { return; }
       if (!m?.['x-tiktok-player']) return;
       const v = m.value;
-      if (m.type === 'onPlayerReady') { this.pret = true; if (a) this.tt('seekTo', a); if (jouer) { this.tt('unMute'); this.tt('play'); } }
+      if (m.type === 'onPlayerReady') { if (a) this.tt('seekTo', a); if (jouer) { this.tt('unMute'); this.tt('play'); } }
       else if (m.type === 'onCurrentTime') { this.ttT = v.currentTime; this.ttPerf = performance.now(); if (v.duration && v.duration !== this.dur) { this.dur = v.duration; this.dire('duree'); } }
       else if (m.type === 'onStateChange') { if (v === 0) { this.etat(false); this.dire('fin'); } else if (v === 1 || v === 2) this.etat(v === 1); }
       else if (m.type === 'onError' || m.type === 'onPlayerError') this.dire('erreur', 'TikTok ne peut pas lire cette vidéo : elle est privée, supprimée ou bloquée ici.');
